@@ -167,7 +167,12 @@ pub fn check(root: &Path) -> UpdateStatus {
 /// true behaviour.
 fn decide(marker: Option<String>, cached: Option<String>) -> UpdateStatus {
     let current = crate::VERSION.to_string();
-    let latest = marker.or(cached);
+    // The marker arrives by sync, so anyone who can push to the notes repo
+    // writes it. The version goes into download URLs, temp paths and an apt
+    // install as root, so anything but plain `1.2.3` is ignored.
+    let latest = marker
+        .filter(|v| is_plain_version(v))
+        .or(cached.filter(|v| is_plain_version(v)));
     let available = latest
         .as_deref()
         .map(|l| is_newer(l, &current))
@@ -177,6 +182,16 @@ fn decide(marker: Option<String>, cached: Option<String>) -> UpdateStatus {
         latest,
         available,
     }
+}
+
+/// True for `major.minor.patch` and nothing else: three runs of ASCII digits,
+/// none longer than 9, joined by dots.
+pub fn is_plain_version(v: &str) -> bool {
+    let parts: Vec<&str> = v.split('.').collect();
+    parts.len() == 3
+        && parts
+            .iter()
+            .all(|p| !p.is_empty() && p.len() <= 9 && p.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// Semantic ordering on `major.minor.patch`.
@@ -448,6 +463,11 @@ pub struct Outcome {
 /// the background sync restarted onto it, because replacing files never
 /// replaces a running process.
 pub fn perform(root: &Path, version: &str) -> Result<Outcome> {
+    if !is_plain_version(version) {
+        return Err(Error::Other(format!(
+            "refusing to upgrade to {version:?}: not a plain major.minor.patch version"
+        )));
+    }
     let route = route();
     let replaced = match route {
         Route::Binaries => install(root, version)?,
@@ -725,6 +745,11 @@ fn run_apt(version: &str) -> Result<Vec<String>> {
 }
 
 pub fn install(root: &Path, version: &str) -> Result<Vec<String>> {
+    if !is_plain_version(version) {
+        return Err(Error::Other(format!(
+            "refusing to install {version:?}: not a plain major.minor.patch version"
+        )));
+    }
     // Before the download, not after it.
     //
     // This used to be resolved once the tarball was already unpacked, so a
@@ -1021,6 +1046,35 @@ mod tests {
         let status = decide(None, Some("999.0.0".into()));
         assert!(status.available);
         assert_eq!(status.latest.as_deref(), Some("999.0.0"));
+    }
+
+    #[test]
+    fn a_hostile_marker_version_is_ignored() {
+        for bad in [
+            "1.2.3/../../x",
+            "1.2.3; rm -rf /",
+            "999.0.0 ",
+            "v999.0.0",
+            "999.0",
+            "999.0.0.1",
+            "",
+            "1.2.3\n",
+            "9999999999.0.0",
+        ] {
+            let status = decide(Some(bad.into()), None);
+            assert!(!status.available, "accepted {bad:?}");
+            assert_eq!(status.latest, None);
+        }
+        // a bad marker falls back to a good cached answer
+        let status = decide(Some("../evil".into()), Some("999.0.0".into()));
+        assert_eq!(status.latest.as_deref(), Some("999.0.0"));
+    }
+
+    #[test]
+    fn perform_refuses_a_bad_version() {
+        let tmp = std::env::temp_dir();
+        assert!(perform(&tmp, "1.0.0/../../x").is_err());
+        assert!(install(&tmp, "1.0.0 && x").is_err());
     }
 
     #[test]

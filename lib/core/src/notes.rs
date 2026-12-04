@@ -318,6 +318,44 @@ pub fn append(notes: &Path, rel: &str, text: &str) -> Result<PathBuf> {
     Ok(target)
 }
 
+/// Extensions that are safe to hand to the default app: they open in an
+/// editor or viewer, never run.
+const TEXT_EXTENSIONS: &[&str] = &[
+    "md", "markdown", "txt", "text", "org", "rst", "adoc", "csv", "tsv", "json", "yaml", "yml",
+    "toml", "log", "tex",
+];
+
+pub fn is_text_note(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .map(|e| TEXT_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
+        .unwrap_or(false)
+}
+
+/// Show a file in the file manager without opening it.
+pub fn reveal(path: &Path) -> Result<()> {
+    let mut cmd = if cfg!(target_os = "macos") {
+        let mut c = crate::proc::quiet("open");
+        c.arg("-R").arg(path);
+        c
+    } else if cfg!(target_os = "windows") {
+        let mut c = crate::proc::quiet("explorer");
+        let mut arg = std::ffi::OsString::from("/select,");
+        arg.push(path.as_os_str());
+        c.arg(arg);
+        c
+    } else {
+        // xdg-open on a folder opens the file manager there.
+        let dir = if path.is_dir() { path } else { path.parent().unwrap_or(path) };
+        let mut c = crate::proc::quiet("xdg-open");
+        c.arg(dir);
+        c
+    };
+    cmd.spawn()
+        .map(|_| ())
+        .map_err(|e| Error::Other(format!("could not show {}: {e}", path.display())))
+}
+
 /// Hand a file to whatever the person actually writes in.
 ///
 /// Jotbay is not an editor and should not become one. Opening the file in the
@@ -412,5 +450,15 @@ mod tests {
         assert_eq!(out.chars().count(), 120);
         assert!(out.ends_with("..."));
         assert_eq!(trim_excerpt("  short  "), "short");
+    }
+
+    #[test]
+    fn only_text_notes_open_directly() {
+        for ok in ["a.md", "b.TXT", "dir/c.markdown", "d.json"] {
+            assert!(is_text_note(Path::new(ok)), "{ok}");
+        }
+        for no in ["x.app", "y.command", "z.sh", "w.exe", "v.desktop", "u.lnk", "noext", "t.md.exe"] {
+            assert!(!is_text_note(Path::new(no)), "{no}");
+        }
     }
 }
