@@ -131,8 +131,18 @@ fn symlink(target: Target, source: &Path, location: &Path) -> Result<PathBuf> {
     let link = location.join(target.label());
     // Replacing is the expected behaviour: someone asking twice wants it to
     // work the second time, not to be told it already exists.
-    if link.exists() || link.symlink_metadata().is_ok() {
-        std::fs::remove_file(&link).or_else(|_| std::fs::remove_dir_all(&link))?;
+    //
+    // Only an old symlink is replaced. A real folder or file with this name
+    // is someone's data (a "Jotbay Notes" folder they made themselves, say),
+    // and this used to delete it, recursively.
+    if let Ok(meta) = link.symlink_metadata() {
+        if !meta.file_type().is_symlink() {
+            return Err(Error::Other(format!(
+                "{} already exists and isn't a shortcut; move or rename it first",
+                link.display()
+            )));
+        }
+        std::fs::remove_file(&link)?;
     }
 
     #[cfg(unix)]
@@ -269,6 +279,23 @@ mod tests {
         // Asking twice must succeed, not collide with the first answer.
         let again = create(Target::Notes, &notes, &desktop).unwrap();
         assert_eq!(again, link);
+
+        std::fs::remove_dir_all(&base).ok();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_real_folder_in_the_way_is_left_alone() {
+        let base = std::env::temp_dir().join(format!("jotbay-shortcut-keep-{}", std::process::id()));
+        let notes = base.join("data");
+        let desktop = base.join("Desktop");
+        let theirs = desktop.join(Target::Notes.label());
+        std::fs::create_dir_all(&notes).unwrap();
+        std::fs::create_dir_all(&theirs).unwrap();
+        std::fs::write(theirs.join("keep.txt"), "mine").unwrap();
+
+        assert!(create(Target::Notes, &notes, &desktop).is_err());
+        assert_eq!(std::fs::read_to_string(theirs.join("keep.txt")).unwrap(), "mine");
 
         std::fs::remove_dir_all(&base).ok();
     }

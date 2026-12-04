@@ -284,8 +284,17 @@ impl Jotbay {
         notes::append(&self.data_dir(), rel, text)
     }
 
+    /// Notes come from every synced machine, so the path has to stay inside
+    /// the vault, and only text opens directly. Anything else (an app, a
+    /// script, a shortcut file that arrived by sync) is shown in the file
+    /// manager instead of being launched.
     pub fn open_note_externally(&self, rel: &str) -> Result<()> {
-        notes::open_externally(&self.data_dir().join(rel))
+        let real = browse::resolve(&self.data_dir(), rel)?;
+        if real.is_file() && notes::is_text_note(&real) {
+            notes::open_externally(&real)
+        } else {
+            notes::reveal(&real)
+        }
     }
 
     /// Conflict copies still sitting in the vault, paired with their notes.

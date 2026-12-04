@@ -506,6 +506,12 @@ private struct MarkdownText: View {
             }
         }
         .textSelection(.enabled)
+        // Notes arrive from every synced machine. A link in one can name any
+        // scheme (file:, a custom app handler), so only web links open.
+        .environment(\.openURL, OpenURLAction { url in
+            ["http", "https"].contains(url.scheme?.lowercased() ?? "")
+                ? .systemAction : .discarded
+        })
     }
 
     private enum Block {

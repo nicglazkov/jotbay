@@ -53,7 +53,7 @@ const PREVIEW_CAP: u64 = 2 * 1024 * 1024;
 /// Canonicalizes both sides so `..`, symlinks out of the vault, and Windows
 /// path quirks are all judged on the real filesystem location rather than on
 /// string prefixes.
-fn resolve(root: &Path, rel: &str) -> Result<PathBuf> {
+pub(crate) fn resolve(root: &Path, rel: &str) -> Result<PathBuf> {
     let root = root
         .canonicalize()
         .map_err(|_| Error::Other("the notes folder is missing".into()))?;
