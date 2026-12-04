@@ -398,18 +398,32 @@ async fn open_note(rel: String) -> Result<(), String> {
 async fn notify(title: String, body: String) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
         if cfg!(target_os = "windows") {
-            let clean = |s: &str| s.replace('\'', " ").replace('"', " ");
-            let script = format!(
-                "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null; \
+            // Title and body reach PowerShell as environment variables, never
+            // as script text. They can carry another machine's hostname and
+            // error text from its status ref, and PowerShell also ends a
+            // string at typographic quotes, so filtering quotes was not enough.
+            const SCRIPT: &str = "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null; \
                  $x = [Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent([Windows.UI.Notifications.ToastTemplateType]::ToastText02); \
                  $t = $x.GetElementsByTagName('text'); \
-                 $t.Item(0).AppendChild($x.CreateTextNode('{}')) | Out-Null; \
-                 $t.Item(1).AppendChild($x.CreateTextNode('{}')) | Out-Null; \
-                 [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('Jotbay').Show([Windows.UI.Notifications.ToastNotification]::new($x))",
-                clean(&title),
-                clean(&body)
-            );
-            run_quiet("powershell", &["-NoProfile", "-Command", &script])
+                 $t.Item(0).AppendChild($x.CreateTextNode($env:JOTBAY_TOAST_TITLE)) | Out-Null; \
+                 $t.Item(1).AppendChild($x.CreateTextNode($env:JOTBAY_TOAST_BODY)) | Out-Null; \
+                 [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('Jotbay').Show([Windows.UI.Notifications.ToastNotification]::new($x))";
+            let short = |s: &str| -> String {
+                s.chars().filter(|c| !c.is_control()).take(300).collect()
+            };
+            jotbay_core::proc::quiet("powershell")
+                .args(["-NoProfile", "-NonInteractive", "-Command", SCRIPT])
+                .env("JOTBAY_TOAST_TITLE", short(&title))
+                .env("JOTBAY_TOAST_BODY", short(&body))
+                .output()
+                .map_err(|e| format!("could not run powershell: {e}"))
+                .and_then(|o| {
+                    if o.status.success() {
+                        Ok(())
+                    } else {
+                        Err("powershell failed".to_string())
+                    }
+                })
         } else {
             run_quiet("notify-send", &["--app-name=Jotbay", &title, &body])
         }
